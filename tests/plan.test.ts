@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MIN_WEEKS_FOR_GOAL, buildVolumes, generatePlan, layoutWeek } from "../lib/plan";
 import { isHard, isRun } from "../lib/routines";
+import { trainingPaces } from "../lib/pace";
 import type { DayIndex, GoalDistance, Level, Plan, RunnerInputs } from "../lib/types";
 
 const TODAY = new Date(Date.UTC(2026, 11, 8)); // Tuesday 8 Dec 2026
@@ -181,7 +182,8 @@ describe("paces and targets", () => {
     const p = mustPlan(base({ targetTime: "2:00:00" }));
     expect(p.summary.paceSource).toBe("target");
     expect(Math.round(p.summary.targetPaceSec!)).toBe(341);
-    expect(p.paces.easy.fast).toBeCloseTo(7200 / 21.1 + 60, 6);
+    expect(p.paces.race).toBeCloseTo(7200 / 21.1, 6);
+    expect(p.paces.easy).toEqual(trainingPaces(7200 / 21.1, "half").easy);
   });
   it("accepts a target pace instead of a time", () => {
     const p = mustPlan(base({ goal: "10k", targetPace: "5:00" }));

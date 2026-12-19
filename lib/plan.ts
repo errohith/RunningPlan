@@ -735,7 +735,8 @@ export function generatePlan(inputs: RunnerInputs, today: Date = new Date()): Pl
       weekPlans.push(wp);
     });
     const peakReached = Math.max(...volumes.map((v) => v.volume), Math.min(startKm, peakKm));
-    const taperFractions: Record<number, number[]> = { 1: [], 2: [0.7], 3: [0.8, 0.6] };
+    // Taper: volume cut by about 40 to 60% over the final 2 weeks, intensity kept (Bosquet et al. 2007).
+    const taperFractions: Record<number, number[]> = { 1: [], 2: [0.6], 3: [0.75, 0.55] };
     (taperFractions[taper] ?? []).forEach((f, i) => {
       weekPlans.push(buildTrainingWeek(ctx, buildWeeks + i + 1, "taper", peakReached * f, state));
     });

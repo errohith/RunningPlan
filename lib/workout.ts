@@ -57,7 +57,7 @@ export function enrichDay(day: DayPlan, ctx: EnrichContext): DayPlan {
     }
     case "Intervals": {
       steps.push({ label: "Warm-up", text: `Dynamic drills (${DRILLS}), 2 km easy at ${easy}, then 4 × 80 m strides` });
-      const ip = `${formatPaceRange(paces.intervals)} min/km, ${hrText(ctx, [4, 5])}`;
+      const ip = `${formatPaceRange(paces.intervals)} min/km, heart rate rising to ${hrText(ctx, [5, 5])} by the end of each rep`;
       if (w.reps && w.repM) {
         const repSec = Math.round((paces.intervals.fast + paces.intervals.slow) / 2 * (w.repM / 1000));
         const m = Math.floor(repSec / 60);
@@ -70,7 +70,7 @@ export function enrichDay(day: DayPlan, ctx: EnrichContext): DayPlan {
       break;
     }
     case "Long": {
-      const lp = `${formatPaceRange(paces.long)} min/km, ${hrText(ctx, [2, 3])}`;
+      const lp = `${formatPaceRange(paces.long)} min/km, ${hrText(ctx, [2, 2])}`;
       steps.push({ label: "Warm-up", text: `5 min walk, dynamic drills (${DRILLS}), start the first 2 km slower than long-run pace` });
       const rp = w.racePaceKm ?? 0;
       if (rp > 0) {

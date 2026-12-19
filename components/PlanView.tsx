@@ -80,6 +80,7 @@ function SummaryCard({ plan, inputs, onChange }: { plan: Plan; inputs: RunnerInp
       s.currentEstimateSec !== undefined ? `${formatTime(s.currentEstimateSec)} (${formatPace(s.currentEstimatePaceSec!)} min/km)` : "No recent race given",
     ],
     ["Paces based on", PACE_SOURCE_LABEL[s.paceSource]],
+    ["Training level (Daniels VDOT)", `${plan.paces.vdot.toFixed(1)} – paces use Jack Daniels' VDOT tables`],
   ];
   const realismStyle = r.status === "ambitious" ? "border-amber-300 bg-amber-50" : r.status === "realistic" ? "border-emerald-200 bg-emerald-50" : "border-stone-200 bg-stone-50";
   return (
@@ -408,7 +409,7 @@ function StretchingView() {
 
 function DietView({ plan, inputs, diet, setDiet, printAll }: { plan: Plan; inputs: RunnerInputs; diet: DietType; setDiet: (d: DietType) => void; printAll?: boolean }) {
   const kinds: DayKind[] = ["easy", "hard", "rest"];
-  const race = raceWeekGuidance(plan.summary.goal);
+  const race = raceWeekGuidance(plan.summary.goal, inputs.weightKg);
   const diets: DietType[] = printAll ? (inputs.diet === "egg" ? ["veg", "egg", "nonveg"] : ["veg", "nonveg"]) : [diet];
   const body = { weightKg: inputs.weightKg, heightCm: inputs.heightCm, age: inputs.age, gender: inputs.gender };
   return (
@@ -485,6 +486,7 @@ function RaceDayGuideCard({ plan, inputs, highlight = false }: { plan: Plan; inp
     racePaceSec: plan.paces.race,
     hasPaceBasis: plan.summary.paceSource !== "level-default",
     underprepared: plan.summary.underprepared,
+    weightKg: inputs.weightKg,
   });
   return (
     <Card

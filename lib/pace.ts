@@ -92,26 +92,76 @@ export function defaultRacePace(level: Level, goal: GoalDistance): number {
 }
 
 /**
- * Training paces from a race pace at the goal distance.
- * - Easy: race pace + 60 to 90 s/km
- * - Long: race pace + 45 to 75 s/km
- * - Tempo: about half-marathon pace (±5 s)
- * - Intervals: about 5K pace (±5 s)
- * - Recovery: slowest, conversational (race pace + 90 to 120 s/km)
+ * Jack Daniels' VDOT model (Daniels & Gilbert, "Oxygen Power", 1979; Daniels'
+ * Running Formula). VDOT is the VO2 a race performance implies; training
+ * paces are speeds at fixed fractions of it. These formulas reproduce the
+ * published VDOT tables (e.g. VDOT 50 = 5K 19:57, marathon 3:10:49).
+ */
+export function vo2Cost(metersPerMin: number): number {
+  return -4.6 + 0.182258 * metersPerMin + 0.000104 * metersPerMin ** 2;
+}
+
+export function fractionSustainable(minutes: number): number {
+  return 0.8 + 0.1894393 * Math.exp(-0.012778 * minutes) + 0.2989558 * Math.exp(-0.1932605 * minutes);
+}
+
+export function vdotFromRace(distanceKm: number, timeSec: number): number {
+  const minutes = timeSec / 60;
+  return vo2Cost((distanceKm * 1000) / minutes) / fractionSustainable(minutes);
+}
+
+/** Pace (s/km) at which the oxygen cost equals `vo2` ml/kg/min. */
+export function paceForVo2(vo2: number): number {
+  const a = 0.000104;
+  const b = 0.182258;
+  const c = -4.6 - vo2;
+  const v = (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a); // m/min
+  return 60000 / v;
+}
+
+/** Race time predicted by VDOT for a distance (seconds). */
+export function vdotRaceTime(vdot: number, distanceKm: number): number {
+  let lo = 60;
+  let hi = 60 * 60 * 12;
+  for (let i = 0; i < 80; i++) {
+    const mid = (lo + hi) / 2;
+    if (vdotFromRace(distanceKm, mid) > vdot) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** Fractions of VDOT for each training intensity, fitted to Daniels' published pace tables. */
+export const VDOT_FRACTION = {
+  easyFast: 0.67,
+  easySlow: 0.61,
+  threshold: 0.88,
+  interval: 0.975,
+} as const;
+
+/**
+ * Training paces from the goal race pace, using Daniels' VDOT model:
+ * - Easy and long runs: Daniels E pace
+ * - Tempo: Daniels T (threshold) pace, about the pace you could race for an hour
+ * - Intervals: Daniels I pace, about 3K to 5K race pace
+ * - Recovery: slower than easy
+ * Race pace is the goal pace itself.
  */
 export function trainingPaces(racePaceSec: number, goal: GoalDistance): TrainingPaces {
   const goalKm = GOAL_KM[goal];
-  const goalTime = racePaceSec * goalKm;
-  const halfPace = goal === "half" ? racePaceSec : riegel(goalTime, goalKm, 21.1) / 21.1;
-  const fiveKPace = goal === "5k" ? racePaceSec : riegel(goalTime, goalKm, 5) / 5;
-  const r = racePaceSec;
+  const vdot = vdotFromRace(goalKm, racePaceSec * goalKm);
+  const easyFast = paceForVo2(vdot * VDOT_FRACTION.easyFast);
+  const easySlow = paceForVo2(vdot * VDOT_FRACTION.easySlow);
+  const t = paceForVo2(vdot * VDOT_FRACTION.threshold);
+  const i = paceForVo2(vdot * VDOT_FRACTION.interval);
   return {
-    race: r,
-    easy: { fast: r + 60, slow: r + 90 },
-    long: { fast: r + 45, slow: r + 75 },
-    tempo: { fast: halfPace - 5, slow: halfPace + 5 },
-    intervals: { fast: fiveKPace - 5, slow: fiveKPace + 5 },
-    recovery: { fast: r + 90, slow: r + 120 },
+    race: racePaceSec,
+    vdot,
+    easy: { fast: easyFast, slow: easySlow },
+    long: { fast: easyFast, slow: easySlow },
+    tempo: { fast: t - 4, slow: t + 4 },
+    intervals: { fast: i - 4, slow: i + 4 },
+    recovery: { fast: easySlow, slow: easySlow + 30 },
   };
 }
 
@@ -164,7 +214,7 @@ export function realismCheck(params: {
   };
 }
 
-export const EFFORT_DESCRIPTIONS: Record<keyof Omit<TrainingPaces, "race">, string> = {
+export const EFFORT_DESCRIPTIONS: Record<keyof Omit<TrainingPaces, "race" | "vdot">, string> = {
   easy: "Relaxed and conversational. You can speak in full sentences.",
   long: "Steady and easy. Comfortable enough to keep going for a long time.",
   tempo: 'Comfortably hard. You can speak a few words, not full sentences.',

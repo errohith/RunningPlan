@@ -271,17 +271,18 @@ export function hydrationGuidance(weightKg: number): string[] {
   ];
 }
 
-export function raceWeekGuidance(goal: GoalDistance): { title: string; points: string[] } {
+export function raceWeekGuidance(goal: GoalDistance, weightKg?: number): { title: string; points: string[] } {
   if (goal === "half" || goal === "full") {
-    const days = goal === "full" ? "2 to 3 days" : "1 to 2 days";
+    const grams = weightKg ? ` For you that is about ${Math.round(weightKg * 0.8) * 10} to ${Math.round(weightKg * 1.2) * 10} g of carbohydrate a day.` : "";
     return {
       title: "Race-week carb loading",
       points: [
-        `For the ${days} before the race, make carbohydrates the main part of each meal: an extra cup of rice, an extra 2 idli or chapatis, potatoes, bananas.`,
+        `For the 36 to 48 hours before the race (the 2 days before), eat about 8 to 12 g of carbohydrate per kg of body weight per day (10 to 12 g is the full sports-nutrition guideline).${grams}${goal === "half" ? " If you expect to finish in under 90 minutes, normal meals are enough." : ""}`,
+        "In practice: most of each plate is rice, idli, dosa, chapati or potatoes, plus carb snacks between meals (banana, dates, poha, sweet lassi, fruit juice). Roughly, 1 cup of cooked rice has about 45 g, a banana about 25 g and a chapati about 15 g.",
         "Keep portions of dal, paneer, eggs or chicken normal. You are adding carbs, not eating much more overall.",
         "The day before: cut down on high-fibre foods (raw salads, sprouts, rajma, chole) and fried or very spicy food.",
         "Eat only familiar foods. Race week is not the time to try anything new.",
-        "Race morning, 2.5 to 3 hours before: 3 idli or 2 slices of toast with a banana and honey, and 1 glass of water.",
+        "Race morning, 2.5 to 3 hours before: about 1 to 2 g of carbohydrate per kg, for example 3 idli or 2 slices of toast with a banana and honey, and 1 glass of water.",
         "Skip any foods you listed to avoid and use your usual substitutes.",
       ],
     };

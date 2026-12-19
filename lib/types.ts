@@ -69,6 +69,8 @@ export interface TrainingPaces {
   intervals: PaceRange;
   recovery: PaceRange;
   race: number;
+  /** Daniels VDOT implied by the goal race pace */
+  vdot: number;
 }
 
 export interface WorkoutDetail {

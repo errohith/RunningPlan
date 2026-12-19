@@ -111,6 +111,7 @@ export function raceDayGuide(params: {
   racePaceSec: number;
   hasPaceBasis: boolean;
   underprepared: boolean;
+  weightKg?: number;
 }): GuideSection[] {
   const { goal, goalKm, diet, racePaceSec, hasPaceBasis, underprepared } = params;
   const avoid = parseAvoidList(params.avoidFoods);
@@ -137,7 +138,10 @@ export function raceDayGuide(params: {
         ? ["You don't need food during a 10K. Drink a few sips at water stations, more if it is hot.", `If you expect to take over 70 minutes, take ${raceFuel(avoid, 1)} at about 5 km.`]
         : [
             `From about 40 to 45 minutes in, eat 30 to 60 g of carbs per hour: ${raceFuel(avoid)} every 30 to 40 minutes. Carry them in a small pouch or pocket.`,
-            "Sip 150 to 250 ml at each water station. Alternate water with electrolytes (ORS or the drink given at the station). Don't gulp a lot at once.",
+            ...(goal === "full"
+              ? ["If you will be out for more than 2.5 hours and have practised it in training, you can go up to about 90 g per hour (for example, add a sports drink at aid stations). Don't try this for the first time on race day."]
+              : []),
+            "Drink to thirst, about 400 to 800 ml per hour in total: 150 to 250 ml at each water station. Alternate water with electrolytes (ORS or the drink given at the station). Don't gulp a lot at once, and don't over-drink.",
             "Only eat and drink things you have tried on your long runs. Race day is not the time to try new food.",
           ];
 
@@ -157,7 +161,7 @@ export function raceDayGuide(params: {
         ...pick("dayBeforeLunch", diet, avoid, 1),
         ...pick("dayBeforeDinner", diet, avoid, 2),
         longRace
-          ? `Make carbohydrates the main part of each meal (${carbFoods(avoid)}). Keep protein normal.`
+          ? `For the 2 days before, make carbohydrates the main part of each meal (${carbFoods(avoid)}), about 8 to 12 g per kg of body weight per day (10 to 12 g is the full sports-nutrition guideline)${params.weightKg ? `, which is about ${Math.round(params.weightKg * 0.8) * 10} to ${Math.round(params.weightKg * 1.2) * 10} g for you` : ""}. Keep protein normal.`
           : "Normal balanced meals are enough for a 5K or 10K. No special carb loading is needed.",
         "Avoid: very spicy, oily or fried food, large salads, rajma, chole and sprouts (too much fibre), alcohol, and anything new.",
       ],
@@ -166,7 +170,7 @@ export function raceDayGuide(params: {
       title: "Race morning",
       points: [
         "Wake up about 3 hours before the start.",
-        `Breakfast 2.5 to 3 hours before: ${pick("raceMorning", diet, avoid, 1)[0]}`,
+        `Breakfast 2.5 to 3 hours before, about 1 to 2 g of carbohydrate per kg${params.weightKg ? ` (${Math.round(params.weightKg)} to ${Math.round(params.weightKg * 2)} g for you)` : ""}: ${pick("raceMorning", diet, avoid, 1)[0]}`,
         `Other options: ${pick("raceMorning", diet, avoid, 3).slice(1).join("; or ") || "keep to what you usually eat before long runs"}.`,
         "Have tea or coffee only if you usually do before running.",
         "Use the toilet at home, and once more at the venue. Queues get long.",

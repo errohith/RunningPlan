@@ -25,12 +25,18 @@ export interface HrProfile {
   zones: HrZone[];
 }
 
-const ZONE_BANDS: { zone: HrZone["zone"]; name: string; lo: number; hi: number; feel: string }[] = [
-  { zone: 1, name: "Recovery", lo: 0.5, hi: 0.6, feel: "Very easy. Breathing through the nose is possible." },
-  { zone: 2, name: "Easy / aerobic", lo: 0.6, hi: 0.7, feel: "Conversational. Most of your running is here." },
-  { zone: 3, name: "Steady", lo: 0.7, hi: 0.8, feel: "Comfortable but focused. Marathon effort." },
-  { zone: 4, name: "Threshold", lo: 0.8, hi: 0.9, feel: "Comfortably hard. A few words at a time." },
-  { zone: 5, name: "VO2 max", lo: 0.9, hi: 1.0, feel: "Hard. Short repeats only." },
+/**
+ * Zone boundaries follow Daniels' intensities (Daniels' Running Formula):
+ * easy 65–78% of max HR (about 59–74% of heart-rate reserve), marathon
+ * 79–87%, threshold 88–92%, interval 95–100%. The gaps between his ranges
+ * are closed so the zones are contiguous.
+ */
+const ZONE_BANDS: { zone: HrZone["zone"]; name: string; max: [number, number]; hrr: [number, number]; feel: string }[] = [
+  { zone: 1, name: "Recovery", max: [0.55, 0.65], hrr: [0.5, 0.59], feel: "Very easy. Breathing through the nose is possible." },
+  { zone: 2, name: "Easy / aerobic", max: [0.65, 0.78], hrr: [0.59, 0.74], feel: "Conversational. Most of your running is here." },
+  { zone: 3, name: "Marathon / steady", max: [0.78, 0.87], hrr: [0.74, 0.84], feel: "Comfortable but focused. Marathon effort." },
+  { zone: 4, name: "Threshold", max: [0.87, 0.92], hrr: [0.84, 0.88], feel: "Comfortably hard. A few words at a time." },
+  { zone: 5, name: "Interval / VO2 max", max: [0.92, 1.0], hrr: [0.88, 1.0], feel: "Hard. Reached towards the end of 3 to 5 minute repeats." },
 ];
 
 export function tanakaMaxHr(age: number): number {
@@ -47,7 +53,10 @@ export function hrProfile(params: { age: number; maxHr?: number; restingHr?: num
     maxHrEstimated: validMax === undefined,
     restingHr: rest,
     method: rest !== undefined ? "karvonen" : "percent-max",
-    zones: ZONE_BANDS.map((b) => ({ zone: b.zone, name: b.name, low: at(b.lo), high: at(b.hi), feel: b.feel })),
+    zones: ZONE_BANDS.map((b) => {
+      const [lo, hi] = rest !== undefined ? b.hrr : b.max;
+      return { zone: b.zone, name: b.name, low: at(lo), high: at(hi), feel: b.feel };
+    }),
   };
 }
 
@@ -61,10 +70,10 @@ export interface EffortTarget {
 }
 
 const RACE_EFFORT: Record<GoalDistance, EffortTarget> = {
-  "5k": { rpe: [9, 10], zones: [4, 5], talk: "No talking. Hard all the way." },
+  "5k": { rpe: [9, 10], zones: [5, 5], talk: "No talking. Hard all the way." },
   "10k": { rpe: [8, 9], zones: [4, 5], talk: "One or two words at most." },
   half: { rpe: [7, 8], zones: [4, 4], talk: "A few words at a time." },
-  full: { rpe: [6, 7], zones: [3, 4], talk: "Short phrases early on, harder late in the race." },
+  full: { rpe: [6, 7], zones: [3, 3], talk: "Short phrases early on, harder late in the race." },
 };
 
 export function effortFor(type: SessionType, goal: GoalDistance): EffortTarget | undefined {
@@ -74,11 +83,11 @@ export function effortFor(type: SessionType, goal: GoalDistance): EffortTarget |
     case "Easy":
       return { rpe: [3, 4], zones: [2, 2], talk: "Full sentences without gasping." };
     case "Long":
-      return { rpe: [4, 5], zones: [2, 3], talk: "Full sentences, a little more effort late in the run." };
+      return { rpe: [4, 5], zones: [2, 2], talk: "Full sentences. Heart rate may drift up late in the run; slow down to keep it in range." };
     case "Tempo":
       return { rpe: [6, 7], zones: [4, 4], talk: "A few words, not full sentences." };
     case "Intervals":
-      return { rpe: [8, 9], zones: [4, 5], talk: "One or two words during each repeat." };
+      return { rpe: [8, 9], zones: [5, 5], talk: "One or two words during each repeat." };
     case "Race":
       return RACE_EFFORT[goal];
     default:

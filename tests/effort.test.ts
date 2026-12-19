@@ -15,14 +15,16 @@ describe("heart-rate zones", () => {
     const p = hrProfile({ age: 35 });
     expect(p.maxHrEstimated).toBe(true);
     expect(p.method).toBe("percent-max");
-    expect(p.zones[1]).toMatchObject({ zone: 2, low: 110, high: 129 }); // 60–70% of 184
+    expect(p.zones[1]).toMatchObject({ zone: 2, low: 120, high: 144 }); // Daniels easy: 65–78% of 184
   });
   it("uses Karvonen with resting HR and the runner's own max", () => {
     const p = hrProfile({ age: 35, maxHr: 190, restingHr: 60 });
     expect(p.maxHrEstimated).toBe(false);
     expect(p.method).toBe("karvonen");
-    // zone 2: 60 + 0.6×130 = 138, 60 + 0.7×130 = 151
-    expect(p.zones[1]).toMatchObject({ low: 138, high: 151 });
+    // zone 2 (Daniels easy, 59–74% of reserve): 60 + 0.59×130 = 137, 60 + 0.74×130 = 156
+    expect(p.zones[1]).toMatchObject({ low: 137, high: 156 });
+    // threshold 84–88% of reserve
+    expect(p.zones[3]).toMatchObject({ low: 169, high: 174 });
     expect(p.zones[4].high).toBe(190);
   });
   it("ignores implausible values", () => {
