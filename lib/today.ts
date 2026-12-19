@@ -36,6 +36,6 @@ export function todayInfo(plan: Plan, todayIso: string): TodayInfo {
     week: t.week,
     daysToStart,
     daysToRace,
-    progress: idx / Math.max(1, days.length - 1),
+    progress: Math.min(1, Math.max(0, daysBetween(start, today) / Math.max(1, daysBetween(start, race)))),
   };
 }

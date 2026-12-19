@@ -5,6 +5,7 @@ import DayCard, { TYPE_ACCENT, TYPE_STYLE, typeLabel } from "@/components/DayCar
 import { Card, WhatsAppButton } from "@/components/ui";
 import { planLink, planShareText } from "@/lib/share";
 import { todayInfo } from "@/lib/today";
+import { raceDayGuide } from "@/lib/raceday";
 import { DAY_NAMES, DAY_SHORT, formatDisplayDate } from "@/lib/dates";
 import {
   DAY_KIND_LABEL,
@@ -59,13 +60,17 @@ export function Messages({ messages }: { messages: PlanMessage[] }) {
   );
 }
 
+function planDays(s: Plan["summary"]): number {
+  return Math.round((Date.parse(s.raceDate) - Date.parse(s.startDate)) / 86_400_000) + 1;
+}
+
 function SummaryCard({ plan, inputs, onChange }: { plan: Plan; inputs: RunnerInputs; onChange: (i: RunnerInputs) => void }) {
   const s = plan.summary;
   const r = s.realism;
   const rows: [string, string][] = [
     ["Goal", GOAL_LABEL[s.goal]],
     ["Race date", formatDisplayDate(s.raceDate)],
-    ["Plan length", `${s.weeks} weeks, from ${formatDisplayDate(s.startDate)}`],
+    ["Plan length", s.shortNotice ? `${planDays(s)} days, from ${formatDisplayDate(s.startDate)}` : `${s.weeks} weeks, from ${formatDisplayDate(s.startDate)}`],
     [
       "Target pace",
       s.targetPaceSec !== undefined ? `${formatPace(s.targetPaceSec)} min/km (${formatTime(s.targetTimeSec!)})` : "No target – aim to finish safely",
@@ -275,8 +280,8 @@ function WeeklyView({ plan, onPickWeek, currentWeek = 0 }: { plan: Plan; onPickW
                 </td>
                 {w.days.map((d) => (
                   <td key={d.dayIndex} className="px-1 py-2 align-top">
-                    <div className={`rounded-md border px-1.5 py-1 ${TYPE_STYLE[d.type]}`}>
-                      <div className="font-medium leading-tight">{d.type}</div>
+                    <div className={`rounded-md border px-1.5 py-1 ${d.beforeStart ? "border-dashed border-stone-200 text-stone-300" : TYPE_STYLE[d.type]}`}>
+                      <div className="font-medium leading-tight">{d.beforeStart ? "–" : d.type}</div>
                       {d.distanceKm > 0 && <div className="tabular-nums">{d.distanceKm} km</div>}
                       {d.strengthAfterRun && <div className="text-[11px]">+ strength</div>}
                     </div>
@@ -326,7 +331,7 @@ function DailyView({ plan, inputs, week, setWeek, printAll, siteUrl }: { plan: P
             </h3>
             <p className="mb-3 mt-1 text-sm text-stone-600">{w.focus}</p>
             <div className="grid gap-3 lg:grid-cols-2">
-              {w.days.map((d) => (
+              {w.days.filter((d) => !d.beforeStart).map((d) => (
                 <DayCard key={d.date} day={d} diet={inputs.diet} avoidFoods={inputs.avoidFoods} siteUrl={printAll ? undefined : siteUrl} />
               ))}
             </div>
@@ -470,6 +475,39 @@ function DietView({ plan, inputs, diet, setDiet, printAll }: { plan: Plan; input
   );
 }
 
+function RaceDayGuideCard({ plan, inputs, highlight = false }: { plan: Plan; inputs: RunnerInputs; highlight?: boolean }) {
+  const sections = raceDayGuide({
+    goal: plan.summary.goal,
+    goalKm: plan.summary.goalKm,
+    level: inputs.level,
+    diet: inputs.diet,
+    avoidFoods: inputs.avoidFoods,
+    racePaceSec: plan.paces.race,
+    hasPaceBasis: plan.summary.paceSource !== "level-default",
+    underprepared: plan.summary.underprepared,
+  });
+  return (
+    <Card
+      title="Race-day guide"
+      subtitle={`${GOAL_LABEL[plan.summary.goal]} on ${formatDisplayDate(plan.summary.raceDate)} · food shown for ${DIET_LABEL[inputs.diet].toLowerCase()} diet`}
+      className={highlight ? "ring-2 ring-rose-200" : ""}
+    >
+      <div className="grid gap-4 md:grid-cols-2">
+        {sections.map((sec) => (
+          <div key={sec.title} className="avoid-break rounded-xl border border-stone-200 p-4">
+            <h3 className="font-semibold">{sec.title}</h3>
+            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm">
+              {sec.points.map((pt) => (
+                <li key={pt}>{pt}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function TodayCard({ plan, inputs, todayIso, siteUrl }: { plan: Plan; inputs: RunnerInputs; todayIso: string; siteUrl: string }) {
   const info = todayInfo(plan, todayIso);
   if (info.status === "after") {
@@ -533,7 +571,7 @@ function Hero({
           <p className="text-xs font-semibold uppercase tracking-widest text-emerald-100 print:text-stone-500">{shared ? "Shared plan" : "Your plan"}</p>
           <h1 className="mt-1 text-2xl font-bold sm:text-3xl">{s.name}&apos;s {GOAL_LABEL[s.goal]} plan</h1>
           <p className="mt-1 text-sm text-emerald-50 print:text-stone-600">
-            {s.weeks} weeks · {formatDisplayDate(s.startDate)} to {formatDisplayDate(s.raceDate)}
+            {s.shortNotice ? `${planDays(s)}-day race-ready plan` : `${s.weeks} weeks`} · {formatDisplayDate(s.startDate)} to {formatDisplayDate(s.raceDate)}
             {s.targetTimeSec ? ` · target ${formatTime(s.targetTimeSec)}` : ""}
           </p>
         </div>
@@ -635,6 +673,11 @@ export default function PlanView({
       <div className="print:hidden">
         <TodayCard plan={plan} inputs={inputs} todayIso={todayIso} siteUrl={siteUrl} />
       </div>
+      {plan.summary.shortNotice && (
+        <div className="print:hidden">
+          <RaceDayGuideCard plan={plan} inputs={inputs} highlight />
+        </div>
+      )}
 
       {/* Screen: tabs */}
       <div className="print:hidden">
@@ -661,6 +704,7 @@ export default function PlanView({
               <PaceTable plan={plan} />
               <HrZonesCard plan={plan} />
               <RaceNumbersCard plan={plan} />
+              {!plan.summary.shortNotice && <RaceDayGuideCard plan={plan} inputs={inputs} />}
             </>
           )}
           {tab === "weekly" && <WeeklyView plan={plan} onPickWeek={pickWeek} currentWeek={info.week} />}
@@ -677,6 +721,9 @@ export default function PlanView({
         <PaceTable plan={plan} />
         <HrZonesCard plan={plan} />
         <RaceNumbersCard plan={plan} />
+        <div className="page-break">
+          <RaceDayGuideCard plan={plan} inputs={inputs} />
+        </div>
         <div className="page-break">
           <WeeklyView plan={plan} onPickWeek={() => {}} />
         </div>

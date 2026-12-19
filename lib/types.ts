@@ -106,6 +106,8 @@ export interface DayPlan {
   note: string;
   dayKind: DayKind;
   workout?: WorkoutDetail;
+  /** Short-notice plans: a day of the first week that is before today */
+  beforeStart?: boolean;
   /** Filled in by enrichDay */
   purpose?: string;
   steps?: WorkoutStep[];
@@ -161,6 +163,10 @@ export interface PlanSummary {
   realism: RealismCheck;
   paceSource: PaceSource;
   conservative: boolean;
+  /** Race is 0–13 days away: a short race-ready plan instead of a training block */
+  shortNotice: boolean;
+  /** Longest recent run is well short of the race distance, or nothing is known and the runner is a beginner */
+  underprepared: boolean;
 }
 
 export interface RaceSplit {
