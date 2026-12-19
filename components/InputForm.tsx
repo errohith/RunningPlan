@@ -26,6 +26,8 @@ interface FormState {
   currentWeeklyKm: string;
   longestRunKm: string;
   longRunDay: string;
+  restingHr: string;
+  maxHr: string;
   injuries: string;
   avoidFoods: string;
 }
@@ -52,6 +54,8 @@ function toState(i?: RunnerInputs): FormState {
     currentWeeklyKm: i?.currentWeeklyKm ? String(i.currentWeeklyKm) : "",
     longestRunKm: i?.longestRunKm ? String(i.longestRunKm) : "",
     longRunDay: String(i?.longRunDay ?? 6),
+    restingHr: i?.restingHr ? String(i.restingHr) : "",
+    maxHr: i?.maxHr ? String(i.maxHr) : "",
     injuries: i?.injuries ?? "",
     avoidFoods: i?.avoidFoods ?? "",
   };
@@ -81,6 +85,10 @@ function validate(f: FormState): Record<string, string> {
     const v = num(f[k]);
     if (v !== undefined && (Number.isNaN(v) || v < 0 || v > 300)) e[k] = "Enter a distance in km.";
   }
+  const rhr = num(f.restingHr);
+  if (rhr !== undefined && (Number.isNaN(rhr) || rhr < 30 || rhr > 110)) e.restingHr = "Enter beats per minute (30 to 110).";
+  const mhr = num(f.maxHr);
+  if (mhr !== undefined && (Number.isNaN(mhr) || mhr < 120 || mhr > 230)) e.maxHr = "Enter beats per minute (120 to 230).";
   return e;
 }
 
@@ -103,6 +111,8 @@ function toInputs(f: FormState, prev?: RunnerInputs): RunnerInputs {
     currentWeeklyKm: num(f.currentWeeklyKm),
     longestRunKm: num(f.longestRunKm),
     longRunDay: Number(f.longRunDay) as DayIndex,
+    restingHr: num(f.restingHr),
+    maxHr: num(f.maxHr),
     injuries: f.injuries.trim() || undefined,
     avoidFoods: f.avoidFoods.trim() || undefined,
     useSuggestedTarget: prev?.useSuggestedTarget,
@@ -325,6 +335,14 @@ export default function InputForm({ initial, onSubmit }: { initial?: RunnerInput
             </Field>
             <Field label="Longest run in the last month (km)" error={errors.longestRunKm}>
               <input className={inputCls} inputMode="decimal" value={f.longestRunKm} onChange={(e) => set("longestRunKm", e.target.value)} />
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Resting heart rate (bpm)" error={errors.restingHr} hint="Measure on waking, before getting up. Makes heart-rate zones more accurate.">
+              <input className={inputCls} inputMode="numeric" placeholder="60" value={f.restingHr} onChange={(e) => set("restingHr", e.target.value)} />
+            </Field>
+            <Field label="Max heart rate (bpm)" error={errors.maxHr} hint="Only if you know it from a test or a hard race. Otherwise it is estimated from your age.">
+              <input className={inputCls} inputMode="numeric" value={f.maxHr} onChange={(e) => set("maxHr", e.target.value)} />
             </Field>
           </div>
           <Field label="Injuries or health conditions" hint="If you list anything, the plan stays conservative and asks you to get medical clearance first.">

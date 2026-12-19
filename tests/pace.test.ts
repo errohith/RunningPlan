@@ -11,6 +11,8 @@ import {
   realismCheck,
   riegel,
   trainingPaces,
+  vdotFromRace,
+  vdotRaceTime,
 } from "../lib/pace";
 
 describe("parseTime", () => {
@@ -69,24 +71,40 @@ describe("riegel", () => {
   });
 });
 
-describe("trainingPaces", () => {
-  it("applies the offsets from race pace", () => {
-    const p = trainingPaces(300, "10k");
-    expect(p.easy).toEqual({ fast: 360, slow: 390 });
-    expect(p.long).toEqual({ fast: 345, slow: 375 });
-    expect(p.recovery.slow).toBeGreaterThan(p.easy.slow);
+describe("VDOT (Daniels)", () => {
+  it("matches published VDOT race equivalents", () => {
+    // VDOT 50 = 5K 19:57 and marathon 3:10:49 in Daniels' tables
+    expect(vdotFromRace(5, 19 * 60 + 57)).toBeCloseTo(50, 0);
+    expect(Math.abs(vdotRaceTime(50, 42.195) - (3 * 3600 + 10 * 60 + 49))).toBeLessThan(60);
   });
-  it("uses half-marathon pace for tempo and 5K pace for intervals", () => {
-    const p = trainingPaces(300, "10k");
-    const half = riegel(3000, 10, 21.1) / 21.1;
-    const five = riegel(3000, 10, 5) / 5;
-    expect((p.tempo.fast + p.tempo.slow) / 2).toBeCloseTo(half, 6);
-    expect((p.intervals.fast + p.intervals.slow) / 2).toBeCloseTo(five, 6);
+
+  // Published training paces (Daniels' Running Formula tables) for a 4:00:00 and a 3:30:00 marathon
+  const cases = [
+    { marathonSec: 4 * 3600, e: [395, 425], t: 318, i: 293 },
+    { marathonSec: 3.5 * 3600, e: [348, 375], t: 279, i: 257 },
+  ];
+  it.each(cases)("reproduces the tables for a $marathonSec s marathon", ({ marathonSec, e, t, i }) => {
+    const p = trainingPaces(marathonSec / 42.2, "full");
+    expect(Math.abs(p.easy.fast - e[0])).toBeLessThanOrEqual(8);
+    expect(Math.abs(p.easy.slow - e[1])).toBeLessThanOrEqual(8);
+    expect(Math.abs((p.tempo.fast + p.tempo.slow) / 2 - t)).toBeLessThanOrEqual(5);
+    expect(Math.abs((p.intervals.fast + p.intervals.slow) / 2 - i)).toBeLessThanOrEqual(5);
+  });
+
+  it("orders paces: intervals < tempo < race (half/full) < easy < recovery", () => {
+    const p = trainingPaces(341, "half");
     expect(p.intervals.fast).toBeLessThan(p.tempo.fast);
+    expect(p.tempo.slow).toBeLessThan(p.race);
+    expect(p.race).toBeLessThan(p.easy.fast);
+    expect(p.easy.slow).toBeLessThanOrEqual(p.recovery.fast);
+    expect(p.long).toEqual(p.easy);
   });
-  it("uses race pace itself for intervals in a 5K plan and tempo in a half plan", () => {
-    expect((trainingPaces(300, "5k").intervals.fast + trainingPaces(300, "5k").intervals.slow) / 2).toBe(300);
-    expect((trainingPaces(340, "half").tempo.fast + trainingPaces(340, "half").tempo.slow) / 2).toBe(340);
+
+  it("gives the same training paces for equivalent performances at different distances", () => {
+    const fromFive = trainingPaces((19 * 60 + 57) / 5, "5k");
+    const fromFull = trainingPaces(vdotRaceTime(50, 42.2) / 42.2, "full");
+    expect(Math.abs(fromFive.easy.fast - fromFull.easy.fast)).toBeLessThan(2);
+    expect(Math.abs(fromFive.tempo.fast - fromFull.tempo.fast)).toBeLessThan(2);
   });
 });
 

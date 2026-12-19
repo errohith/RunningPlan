@@ -33,6 +33,9 @@ export interface RunnerInputs {
   currentWeeklyKm?: number;
   longestRunKm?: number;
   longRunDay?: DayIndex;
+  /** Optional heart-rate inputs (beats per minute) */
+  restingHr?: number;
+  maxHr?: number;
   injuries?: string;
   avoidFoods?: string;
 
@@ -66,6 +69,25 @@ export interface TrainingPaces {
   intervals: PaceRange;
   recovery: PaceRange;
   race: number;
+  /** Daniels VDOT implied by the goal race pace */
+  vdot: number;
+}
+
+export interface WorkoutDetail {
+  tempoKm?: number;
+  cruiseReps?: number;
+  cruiseRepKm?: number;
+  reps?: number;
+  repM?: number;
+  jogM?: number;
+  /** Long run: final km at goal race pace */
+  racePaceKm?: number;
+  strides?: boolean;
+}
+
+export interface WorkoutStep {
+  label: string;
+  text: string;
 }
 
 export interface DayPlan {
@@ -85,6 +107,16 @@ export interface DayPlan {
   cooldown?: string;
   note: string;
   dayKind: DayKind;
+  workout?: WorkoutDetail;
+  /** Short-notice plans: a day of the first week that is before today */
+  beforeStart?: boolean;
+  /** Filled in by enrichDay */
+  purpose?: string;
+  steps?: WorkoutStep[];
+  rpe?: [number, number];
+  hr?: { low: number; high: number };
+  talk?: string;
+  fueling?: string;
 }
 
 export type WeekPhase = "build" | "lighter" | "taper" | "race";
@@ -95,6 +127,7 @@ export interface WeekPlan {
   startDate: string;
   days: DayPlan[];
   totalKm: number;
+  focus: string;
 }
 
 export type MessageLevel = "info" | "warning" | "blocker";
@@ -132,11 +165,26 @@ export interface PlanSummary {
   realism: RealismCheck;
   paceSource: PaceSource;
   conservative: boolean;
+  /** Race is 0–13 days away: a short race-ready plan instead of a training block */
+  shortNotice: boolean;
+  /** Longest recent run is well short of the race distance, or nothing is known and the runner is a beginner */
+  underprepared: boolean;
+}
+
+export interface RaceSplit {
+  km: number;
+  /** cumulative seconds */
+  timeSec: number;
 }
 
 export interface Plan {
   summary: PlanSummary;
   paces: TrainingPaces;
+  hr: import("./effort").HrProfile;
+  /** Equivalent race times from the current estimate (Riegel), when a recent race is given */
+  equivalents?: { goal: GoalDistance; timeSec: number }[];
+  /** Even-pace race splits, when there is a target or an estimate */
+  splits?: RaceSplit[];
   weeks: WeekPlan[];
   messages: PlanMessage[];
 }

@@ -12,6 +12,8 @@ import {
   trainingPaces,
 } from "./pace";
 import { STRENGTH_DURATION_MIN, cooldownText, isHard, warmupText } from "./routines";
+import { enrichDay } from "./workout";
+import { hrProfile } from "./effort";
 import type {
   DayIndex,
   DayKind,
@@ -28,6 +30,8 @@ import type {
   TrainingPaces,
   WeekPhase,
   WeekPlan,
+  WorkoutDetail,
+  RaceSplit,
 } from "./types";
 
 export const SAFETY_NOTE =
@@ -208,15 +212,36 @@ interface BuildContext {
   start: Date;
   raceDate: Date;
   weeks: number;
+  buildWeeks: number;
+  hasPaceBasis: boolean;
 }
 
-function intervalSpec(level: Level, volume: number) {
-  const repM = level === "beginner" ? 400 : level === "intermediate" ? 800 : 1000;
+/** Rep lengths rotate every two weeks so the sessions vary. */
+const REP_OPTIONS: Record<Level, Record<"short" | "long", number[]>> = {
+  beginner: { short: [400, 600], long: [400, 600] },
+  intermediate: { short: [400, 800, 1000], long: [800, 1000, 1200] },
+  advanced: { short: [600, 800, 1000], long: [1000, 1200, 1600] },
+};
+
+export function intervalSpec(level: Level, volume: number, goal: GoalDistance = "10k", week = 1) {
+  const options = REP_OPTIONS[level][goal === "half" || goal === "full" ? "long" : "short"];
+  const repM = options[Math.floor((week - 1) / 2) % options.length];
   const workKm = clamp(volume * 0.08, 2, level === "beginner" ? 3 : 6);
   const reps = Math.max(3, Math.round((workKm * 1000) / repM));
+  const jogM = repM <= 600 ? 200 : 400;
   const workTotal = (reps * repM) / 1000;
-  const total = round05(3 + workTotal + reps * 0.2);
-  return { repM, reps, workTotal, total };
+  const total = round05(3 + workTotal + ((reps - 1) * jogM) / 1000);
+  return { repM, reps, jogM, workTotal, total };
+}
+
+/** Race-pace finish for half and full marathon long runs (km), or 0. */
+export function racePaceFinishKm(params: { goal: GoalDistance; level: Level; long: number; week: number; buildWeeks: number; conservative: boolean; hasPaceBasis: boolean }): number {
+  const { goal, level, long, week, buildWeeks, conservative, hasPaceBasis } = params;
+  if (conservative || level === "beginner" || !hasPaceBasis) return 0;
+  if (goal !== "half" && goal !== "full") return 0;
+  if (week <= Math.ceil(buildWeeks * 0.4) || week % 2 !== 0) return 0;
+  const km = goal === "full" ? Math.min(8, Math.floor(long * 0.3)) : Math.min(5, Math.floor(long * 0.3));
+  return km >= 2 ? km : 0;
 }
 
 function tempoKm(goal: GoalDistance, volume: number): number {
@@ -240,23 +265,32 @@ function makeDay(ctx: BuildContext, week: number, dayIndex: DayIndex, type: Sess
       durationMin = (distanceKm * mid(paces.recovery)) / 60;
       structure = `${distanceKm} km very easy`;
       break;
-    case "Long":
+    case "Long": {
       pace = paces.long;
-      durationMin = (distanceKm * mid(paces.long)) / 60;
-      structure = `${distanceKm} km at long-run pace`;
-      break;
-    case "Tempo": {
-      pace = paces.tempo;
-      const t = distanceKm - 3;
-      durationMin = (3 * easyMid + t * mid(paces.tempo)) / 60;
-      structure = `2 km easy, ${t} km at tempo pace, 1 km easy`;
+      const rp = extra.workout?.racePaceKm ?? 0;
+      durationMin = ((distanceKm - rp) * mid(paces.long) + rp * paces.race) / 60;
+      structure = rp > 0 ? `${distanceKm - rp} km at long-run pace, then the last ${rp} km at goal race pace` : `${distanceKm} km at long-run pace`;
       break;
     }
-    case "Intervals":
-      // The interval structure is passed in through `extra`.
-      pace = paces.intervals;
-      durationMin = ((distanceKm - 3) * mid(paces.intervals) + 3 * easyMid) / 60;
+    case "Tempo": {
+      pace = paces.tempo;
+      const w = extra.workout;
+      const t = w?.tempoKm ?? distanceKm - 3;
+      durationMin = (3 * easyMid + t * mid(paces.tempo) + (w?.cruiseReps ? (w.cruiseReps - 1) * 2 * 60 : 0)) / 60;
+      structure =
+        w?.cruiseReps && w.cruiseRepKm
+          ? `2 km easy, ${w.cruiseReps} × ${w.cruiseRepKm} km at tempo pace with 2 min easy jog between, 1 km easy`
+          : `2 km easy, ${t} km at tempo pace, 1 km easy`;
       break;
+    }
+    case "Intervals": {
+      pace = paces.intervals;
+      const w = extra.workout;
+      const work = w?.reps && w.repM ? (w.reps * w.repM) / 1000 : distanceKm - 3;
+      durationMin = (work * mid(paces.intervals) + (distanceKm - work) * mid(paces.recovery)) / 60;
+      structure = w?.reps ? `2 km easy, ${w.reps} × ${w.repM} m at interval pace with ${w.jogM} m easy jog between, 1 km easy` : extra.structure;
+      break;
+    }
     case "Race":
       pace = { fast: paces.race - 3, slow: paces.race + 3 };
       durationMin = (ctx.goalKm * paces.race) / 60;
@@ -288,6 +322,21 @@ function makeDay(ctx: BuildContext, week: number, dayIndex: DayIndex, type: Sess
     dayKind: dayKindOf(type),
     ...extra,
   };
+}
+
+export function weekFocus(phase: WeekPhase, week: number, buildWeeks: number): string {
+  switch (phase) {
+    case "lighter":
+      return "Lighter week: less distance so your body can absorb the training. Keep the easy runs truly easy.";
+    case "taper":
+      return "Taper: less distance with a little speed kept in, so you arrive at race day fresh.";
+    case "race":
+      return "Race week: short easy runs, extra sleep, familiar food. The hard work is done.";
+    default:
+      if (week <= Math.max(1, Math.round(buildWeeks / 3))) return "Base building: settle into the routine with mostly easy running. Consistency matters more than speed.";
+      if (week <= Math.round((buildWeeks * 2) / 3)) return "Building: quality sessions and the long run grow a little each week. Recover well between them.";
+      return "Peak training: your biggest weeks. Prioritise sleep, food and easy days so the key sessions go well.";
+  }
 }
 
 export function easyFloorKm(level: Level): number {
@@ -348,19 +397,20 @@ function buildTrainingWeek(
   }
 
   // Quality sessions alternate tempo/intervals.
-  const quality: { day: DayIndex; type: SessionType; km: number; structure?: string }[] = [];
+  const quality: { day: DayIndex; type: SessionType; km: number; workout: WorkoutDetail }[] = [];
   layout.qualityDays.forEach((day, i) => {
     const useTempo = layout.qualityDays.length === 2 ? i === 0 : week % 2 === 1;
     if (useTempo) {
-      quality.push({ day, type: "Tempo", km: 3 + tempoKm(inputs.goal, volume) });
+      const t = tempoKm(inputs.goal, volume);
+      // Every third week, longer tempos are split into cruise intervals.
+      const cruise = t >= 5 && week % 3 === 0;
+      const cruiseReps = cruise ? Math.max(2, Math.round(t / 2)) : undefined;
+      const cruiseRepKm = cruiseReps ? round05(t / cruiseReps) : undefined;
+      const tKm = cruiseReps && cruiseRepKm ? cruiseReps * cruiseRepKm : t;
+      quality.push({ day, type: "Tempo", km: 3 + tKm, workout: { tempoKm: tKm, cruiseReps, cruiseRepKm, strides: true } });
     } else {
-      const spec = intervalSpec(level, volume);
-      quality.push({
-        day,
-        type: "Intervals",
-        km: spec.total,
-        structure: `2 km easy, ${spec.reps} × ${spec.repM} m at interval pace with 200 m easy jog between, 1 km easy`,
-      });
+      const spec = intervalSpec(level, volume, inputs.goal, week);
+      quality.push({ day, type: "Intervals", km: spec.total, workout: { reps: spec.reps, repM: spec.repM, jogM: spec.jogM, strides: true } });
     }
   });
 
@@ -376,10 +426,14 @@ function buildTrainingWeek(
   for (let d = 0; d < 7; d++) {
     const day = d as DayIndex;
     if (day === longDay) {
-      days.push(makeDay(ctx, week, day, "Long", long));
+      const racePaceKm =
+        phase === "build"
+          ? racePaceFinishKm({ goal: inputs.goal, level, long, week, buildWeeks: ctx.buildWeeks, conservative: ctx.conservative, hasPaceBasis: ctx.hasPaceBasis })
+          : 0;
+      days.push(makeDay(ctx, week, day, "Long", long, racePaceKm ? { workout: { racePaceKm } } : {}));
     } else if (layout.qualityDays.includes(day)) {
       const q = quality.find((x) => x.day === day)!;
-      days.push(makeDay(ctx, week, day, q.type, q.km, q.structure ? { structure: q.structure } : {}));
+      days.push(makeDay(ctx, week, day, q.type, q.km, { workout: q.workout }));
     } else if (easyDays.includes(day)) {
       const type: SessionType = layout.recoveryDays.includes(day) ? "Recovery" : "Easy";
       const after = layout.strengthAfterRunDays.includes(day);
@@ -399,7 +453,7 @@ function buildTrainingWeek(
 
   if (phase === "build") state.prevLong = long;
   state.lastEasy = easyKms.length ? Math.max(...easyKms) : state.lastEasy;
-  return { week, phase, startDate: toIso(addDays(ctx.start, (week - 1) * 7)), days, totalKm: totalKm(days) };
+  return { week, phase, startDate: toIso(addDays(ctx.start, (week - 1) * 7)), days, totalKm: totalKm(days), focus: weekFocus(phase, week, ctx.buildWeeks) };
 }
 
 function buildRaceWeek(ctx: BuildContext, week: number, state: WeekBuildState): WeekPlan {
@@ -420,6 +474,7 @@ function buildRaceWeek(ctx: BuildContext, week: number, state: WeekBuildState): 
       const plan = makeDay(ctx, week, day, "Easy", easyKm);
       if (!stridesAdded) {
         plan.structure = `${easyKm} km easy, then 4 × 80 m relaxed strides`;
+        plan.workout = { strides: true };
         stridesAdded = true;
       }
       plan.note = "Race week: keep it short and easy. Focus on sleep, food and staying relaxed.";
@@ -431,7 +486,7 @@ function buildRaceWeek(ctx: BuildContext, week: number, state: WeekBuildState): 
       days.push(plan);
     }
   }
-  return { week, phase: "race", startDate: toIso(addDays(ctx.start, (week - 1) * 7)), days, totalKm: totalKm(days) };
+  return { week, phase: "race", startDate: toIso(addDays(ctx.start, (week - 1) * 7)), days, totalKm: totalKm(days), focus: weekFocus("race", week, ctx.buildWeeks) };
 }
 
 /** Target weekly volumes for build/lighter weeks, never more than +10% (or +5% when conservative) over the last full week. */
@@ -549,8 +604,29 @@ export function generatePlan(inputs: RunnerInputs, today: Date = new Date()): Pl
 
   const dates = resolveDates(inputs, todayUtc, messages);
   if (!dates) return { messages };
-  const { start, raceDate, weeks } = dates;
-  if (weeks < MIN_WEEKS) {
+  const { raceDate } = dates;
+  let { start, weeks } = dates;
+  const daysToRace = daysBetween(todayUtc, raceDate);
+  // Race in under two weeks: a short race-ready plan from today, not a training block.
+  const shortNotice = Boolean(inputs.raceDate) && daysToRace >= 0 && daysToRace <= 13;
+  const underprepared =
+    inputs.longestRunKm !== undefined && inputs.longestRunKm > 0
+      ? inputs.longestRunKm < goalKm * (inputs.goal === "full" ? 0.6 : 0.7)
+      : inputs.level === "beginner" && (inputs.goal === "half" || inputs.goal === "full");
+  if (shortNotice) {
+    start = mondayOf(todayUtc);
+    weeks = Math.floor(daysBetween(start, mondayOf(raceDate)) / 7) + 1;
+    const dayWord = daysToRace === 0 ? "today" : daysToRace === 1 ? "tomorrow" : `in ${daysToRace} days`;
+    messages.push({
+      level: "warning",
+      title: `Race day is ${dayWord}`,
+      text: `There isn't time to get fitter before race day, but there is time to arrive rested and race well. This short plan keeps your legs fresh with easy runs and rest, and the race-day guide covers pacing, food and how to finish.${
+        underprepared
+          ? ` Your recent running is well short of ${goalKm} km, so start with planned walk breaks, or think about a shorter distance if the race offers one.`
+          : ""
+      }`,
+    });
+  } else if (weeks < MIN_WEEKS) {
     messages.push({
       level: "blocker",
       title: "Race is too close",
@@ -561,7 +637,7 @@ export function generatePlan(inputs: RunnerInputs, today: Date = new Date()): Pl
 
   // Too soon for the goal distance
   const minWeeks = MIN_WEEKS_FOR_GOAL[inputs.goal][inputs.level];
-  if (weeks < minWeeks) {
+  if (!shortNotice && weeks < minWeeks) {
     const shorter = suggestShorterGoal(inputs.level, weeks, inputs.goal);
     const laterDate = toIso(addDays(start, (minWeeks - 1) * 7 + 6));
     messages.push({
@@ -599,7 +675,7 @@ export function generatePlan(inputs: RunnerInputs, today: Date = new Date()): Pl
     }
   }
 
-  const realism = realismCheck({ targetTimeSec, estimateSec, weeks });
+  const realism = realismCheck({ targetTimeSec, estimateSec, weeks: shortNotice ? 1 : weeks });
 
   let paceSource: PaceSource;
   let racePace: number;
@@ -625,51 +701,68 @@ export function generatePlan(inputs: RunnerInputs, today: Date = new Date()): Pl
   }
 
   const paces = trainingPaces(racePace, inputs.goal);
-  const ctx: BuildContext = { inputs, paces, goalKm, conservative, start, raceDate, weeks };
-
   // Weekly volumes
   const taper = Math.min(TAPER_WEEKS[inputs.goal], Math.max(1, Math.floor(weeks / 4)));
   const buildWeeks = weeks - taper;
+  const ctx: BuildContext = { inputs, paces, goalKm, conservative, start, raceDate, weeks, buildWeeks, hasPaceBasis: paceSource !== "level-default" };
   const runDayCount = clamp(Math.round(inputs.runDays), 3, 6);
-  const maxQuality = qualityCountFor(inputs.level, runDayCount, weeks, conservative);
-  const requestedStart = inputs.currentWeeklyKm && inputs.currentWeeklyKm > 0 ? inputs.currentWeeklyKm : DEFAULT_START_KM[inputs.level];
-  const startKm = Math.max(requestedStart, minimumWeeklyKm(inputs.level, runDayCount, maxQuality));
-  if (inputs.currentWeeklyKm && inputs.currentWeeklyKm > 0 && startKm > inputs.currentWeeklyKm * 1.1) {
-    messages.push({
-      level: "warning",
-      title: "Week 1 is more than you run now",
-      text: `With ${runDayCount} run days, week 1 is about ${Math.round(startKm)} km, more than your current ${inputs.currentWeeklyKm} km. Consider choosing fewer run days so the start is gentler.`,
-    });
-  }
-  let peakKm = PEAK_KM[inputs.goal][inputs.level];
-  if (conservative) peakKm = Math.round(peakKm * 0.8);
-  const volumes = buildVolumes({ buildWeeks, startKm, peakKm, conservative });
-
-  const state: WeekBuildState = { lastEasy: 5 };
   const weekPlans: WeekPlan[] = [];
-  // Guard the 10% rule on the actual week totals too (session minimums and caps can shift them).
-  const rate = 1 + (conservative ? CONSERVATIVE_INCREASE : MAX_WEEKLY_INCREASE);
-  let lastFullTotal: number | undefined;
-  volumes.forEach((v, i) => {
-    const volume = v.phase === "build" && lastFullTotal !== undefined ? Math.min(v.volume, lastFullTotal * rate) : v.volume;
-    const wp = buildTrainingWeek(ctx, i + 1, v.phase, volume, state);
-    if (v.phase === "build") lastFullTotal = wp.totalKm;
-    weekPlans.push(wp);
-  });
-  const peakReached = Math.max(...volumes.map((v) => v.volume), Math.min(startKm, peakKm));
-  const taperFractions: Record<number, number[]> = { 1: [], 2: [0.7], 3: [0.8, 0.6] };
-  (taperFractions[taper] ?? []).forEach((f, i) => {
-    weekPlans.push(buildTrainingWeek(ctx, buildWeeks + i + 1, "taper", peakReached * f, state));
-  });
-  weekPlans.push(buildRaceWeek(ctx, weeks, state));
+  if (shortNotice) {
+    weekPlans.push(...buildShortNoticeWeeks(ctx, todayUtc, underprepared));
+  } else {
+    const maxQuality = qualityCountFor(inputs.level, runDayCount, weeks, conservative);
+    const requestedStart = inputs.currentWeeklyKm && inputs.currentWeeklyKm > 0 ? inputs.currentWeeklyKm : DEFAULT_START_KM[inputs.level];
+    const startKm = Math.max(requestedStart, minimumWeeklyKm(inputs.level, runDayCount, maxQuality));
+    if (inputs.currentWeeklyKm && inputs.currentWeeklyKm > 0 && startKm > inputs.currentWeeklyKm * 1.1) {
+      messages.push({
+        level: "warning",
+        title: "Week 1 is more than you run now",
+        text: `With ${runDayCount} run days, week 1 is about ${Math.round(startKm)} km, more than your current ${inputs.currentWeeklyKm} km. Consider choosing fewer run days so the start is gentler.`,
+      });
+    }
+    let peakKm = PEAK_KM[inputs.goal][inputs.level];
+    if (conservative) peakKm = Math.round(peakKm * 0.8);
+    const volumes = buildVolumes({ buildWeeks, startKm, peakKm, conservative });
+
+    const state: WeekBuildState = { lastEasy: 5 };
+    // Guard the 10% rule on the actual week totals too (session minimums and caps can shift them).
+    const rate = 1 + (conservative ? CONSERVATIVE_INCREASE : MAX_WEEKLY_INCREASE);
+    let lastFullTotal: number | undefined;
+    volumes.forEach((v, i) => {
+      const volume = v.phase === "build" && lastFullTotal !== undefined ? Math.min(v.volume, lastFullTotal * rate) : v.volume;
+      const wp = buildTrainingWeek(ctx, i + 1, v.phase, volume, state);
+      if (v.phase === "build") lastFullTotal = wp.totalKm;
+      weekPlans.push(wp);
+    });
+    const peakReached = Math.max(...volumes.map((v) => v.volume), Math.min(startKm, peakKm));
+    // Taper: volume cut by about 40 to 60% over the final 2 weeks, intensity kept (Bosquet et al. 2007).
+    const taperFractions: Record<number, number[]> = { 1: [], 2: [0.6], 3: [0.75, 0.55] };
+    (taperFractions[taper] ?? []).forEach((f, i) => {
+      weekPlans.push(buildTrainingWeek(ctx, buildWeeks + i + 1, "taper", peakReached * f, state));
+    });
+    weekPlans.push(buildRaceWeek(ctx, weeks, state));
+  }
+
+  const hr = hrProfile({ age: inputs.age, maxHr: inputs.maxHr, restingHr: inputs.restingHr });
+  for (const w of weekPlans) for (const d of w.days) enrichDay(d, { paces, hr, goal: inputs.goal, goalKm, level: inputs.level });
+
+  const equivalents =
+    estimateSec !== undefined
+      ? (["5k", "10k", "half", "full"] as GoalDistance[]).map((g) => ({ goal: g, timeSec: riegel(estimateSec!, goalKm, GOAL_KM[g]) }))
+      : undefined;
+  const splits = paceSource !== "level-default" ? raceSplits(paces.race, goalKm) : undefined;
 
   const plan: Plan = {
+    hr,
+    equivalents,
+    splits,
     summary: {
       name: inputs.name.trim(),
       goal: inputs.goal,
       goalKm,
       raceDate: toIso(raceDate),
-      startDate: toIso(start),
+      // Short-notice plans run from today; the weekly grid still starts on Monday.
+      startDate: shortNotice ? toIso(todayUtc) : toIso(start),
       weeks,
       targetTimeSec,
       targetPaceSec: targetTimeSec !== undefined ? paceFromTime(targetTimeSec, goalKm) : undefined,
@@ -678,12 +771,118 @@ export function generatePlan(inputs: RunnerInputs, today: Date = new Date()): Pl
       realism,
       paceSource,
       conservative,
+      shortNotice,
+      underprepared,
     },
     paces,
     weeks: weekPlans,
     messages,
   };
   return { plan, messages };
+}
+
+const SHORT_EASY_KM: Record<Level, number> = { beginner: 3, intermediate: 5, advanced: 6 };
+
+/**
+ * Race in 0–13 days. Counting back from race day (d = days before the race):
+ * rest the day before, a short shakeout 2 days out, a short tempo touch
+ * 4 days out (not for beginners or injured runners), and with a second week,
+ * one reduced long run about 9 days out. Hard days are never back to back.
+ */
+export function shortNoticeSession(d: number, params: { goal: GoalDistance; goalKm: number; level: Level; runDays: number; conservative: boolean; underprepared: boolean }): { type: SessionType; km: number; workout?: WorkoutDetail } {
+  const { goal, goalKm, level, runDays, conservative, underprepared } = params;
+  const easy = SHORT_EASY_KM[level];
+  const quality = !conservative && level !== "beginner";
+  switch (d) {
+    case 0:
+      return { type: "Race", km: goalKm };
+    case 1:
+    case 3:
+    case 8:
+    case 10:
+    case 13:
+      return { type: "Rest", km: 0 };
+    case 2:
+      return { type: "Easy", km: Math.min(easy, 4), workout: { strides: true } };
+    case 4:
+      return quality ? { type: "Tempo", km: 3 + (goal === "5k" || goal === "10k" ? 2 : 3), workout: { tempoKm: goal === "5k" || goal === "10k" ? 2 : 3, strides: true } } : { type: "Easy", km: easy };
+    case 5:
+      return runDays >= 4 ? { type: "Easy", km: easy } : { type: "Rest", km: 0 };
+    case 6:
+      return runDays >= 5 ? { type: "Easy", km: easy } : { type: "Rest", km: 0 };
+    case 7:
+      return { type: "Easy", km: easy };
+    case 9: {
+      const cap = LONG_CAP_KM[goal][level];
+      const share = goal === "full" ? 0.4 : goal === "half" ? 0.5 : 0.8;
+      const km = Math.max(easy, Math.min(cap, round05(goalKm * share * (underprepared ? 0.8 : 1))));
+      return { type: "Long", km };
+    }
+    case 11:
+      return quality ? { type: "Tempo", km: 3 + tempoKm(goal, easy * 6), workout: { tempoKm: tempoKm(goal, easy * 6), strides: true } } : { type: "Easy", km: easy };
+    case 12:
+      return runDays >= 4 ? { type: "Easy", km: easy } : { type: "Rest", km: 0 };
+    default:
+      return { type: "Rest", km: 0 };
+  }
+}
+
+function buildShortNoticeWeeks(ctx: BuildContext, today: Date, underprepared: boolean): WeekPlan[] {
+  const { inputs } = ctx;
+  const params = {
+    goal: inputs.goal,
+    goalKm: ctx.goalKm,
+    level: inputs.level,
+    runDays: clamp(Math.round(inputs.runDays), 3, 6),
+    conservative: ctx.conservative,
+    underprepared,
+  };
+  const out: WeekPlan[] = [];
+  for (let w = 1; w <= ctx.weeks; w++) {
+    const days: DayPlan[] = [];
+    for (let i = 0; i < 7; i++) {
+      const date = addDays(ctx.start, (w - 1) * 7 + i);
+      const d = daysBetween(date, ctx.raceDate);
+      const dayIndex = i as DayIndex;
+      if (date < today) {
+        const plan = makeDay(ctx, w, dayIndex, "Rest", 0, { beforeStart: true });
+        plan.note = "Before your plan started.";
+        days.push(plan);
+      } else if (d < 0) {
+        const plan = makeDay(ctx, w, dayIndex, "Rest", 0);
+        plan.note = "Recovery after the race. Walk, eat well and rest. Ease back into running gently.";
+        days.push(plan);
+      } else {
+        const s = shortNoticeSession(d, params);
+        const plan = makeDay(ctx, w, dayIndex, s.type, s.km, s.workout ? { workout: s.workout } : {});
+        if (d === 1) plan.note = "Rest, or a 10 to 15 minute very easy jog with 3 relaxed strides if that is your habit. Lay out your kit and pin your bib tonight.";
+        if (d === 2 && s.workout?.strides) plan.structure = `${s.km} km easy, then 4 × 80 m relaxed strides`;
+        if (d === 4 && s.type === "Tempo") plan.note = "A short, controlled tempo to keep your legs sharp. Comfortably hard, not a race.";
+        days.push(plan);
+      }
+    }
+    const isLast = w === ctx.weeks;
+    out.push({
+      week: w,
+      phase: isLast ? "race" : "taper",
+      startDate: toIso(addDays(ctx.start, (w - 1) * 7)),
+      days,
+      totalKm: totalKm(days),
+      focus: isLast
+        ? "Race week: rest, short easy runs, familiar food and early nights. Nothing new."
+        : "Final full week: one reduced long run and a short tempo, the rest easy. Freshness matters more than fitness now.",
+    });
+  }
+  return out;
+}
+
+/** Even-pace splits every 5 km (and at the finish). */
+export function raceSplits(racePaceSec: number, goalKm: number): RaceSplit[] {
+  const out: RaceSplit[] = [];
+  for (let km = 5; km < goalKm; km += 5) out.push({ km, timeSec: km * racePaceSec });
+  if (goalKm > 21.1) out.splice(4, 0, { km: 21.1, timeSec: 21.1 * racePaceSec });
+  out.push({ km: goalKm, timeSec: goalKm * racePaceSec });
+  return out;
 }
 
 export { formatTime };

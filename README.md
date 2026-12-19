@@ -6,6 +6,8 @@ A web app where a runner enters their details and gets a personal plan:
 - a strength and mobility routine (2 days a week)
 - a warm-up and stretching routine for every run
 - a diet plan with Indian foods (Vegetarian, Eggetarian, Non-vegetarian), by day type, with race-week guidance
+- heart-rate zones (Karvonen with resting HR, otherwise % of max; max HR from Tanaka 208 − 0.7 × age if not given), effort (RPE) and step-by-step instructions for every session
+- a "today's workout" card, a daily motivational quote, and WhatsApp sharing (today's workout, the plan link, the quote)
 
 Inputs stay in the browser (localStorage). There is no login and nothing is sent to a server.
 
@@ -25,6 +27,10 @@ npm run build
   - `plan.ts` – weekly volumes, week layout, sessions, safety rules
   - `diet.ts` – meals by diet and day type, foods to avoid, Mifflin-St Jeor estimate, hydration
   - `routines.ts` – warm-up, stretches, strength and mobility
+  - `effort.ts` – heart-rate zones, effort targets, session purpose
+  - `workout.ts` – step-by-step workout details and fueling
+  - `quotes.ts` – daily quote (original lines, one per local date)
+  - `share.ts` – WhatsApp text and plan share links (`/?plan=…`, health notes and foods to avoid are left out)
 - `components/` – input form, plan view, day card
 - `tests/` – Vitest unit tests
 
