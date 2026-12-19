@@ -6,6 +6,8 @@ import { Card, WhatsAppButton } from "@/components/ui";
 import { planLink, planShareText } from "@/lib/share";
 import { todayInfo } from "@/lib/today";
 import { raceDayGuide } from "@/lib/raceday";
+import { WATCH_TIP, countdown, groupSplits, hrOvershootRule, hrSegments, mentalCues, pacingPlan, recommendTargets } from "@/lib/raceplan";
+import type { TargetOption } from "@/lib/raceplan";
 import { DAY_NAMES, DAY_SHORT, formatDisplayDate } from "@/lib/dates";
 import {
   DAY_KIND_LABEL,
@@ -16,7 +18,7 @@ import {
   mealsFor,
   raceWeekGuidance,
 } from "@/lib/diet";
-import { EFFORT_DESCRIPTIONS, GOAL_KM, GOAL_LABEL, formatPace, formatPaceRange, formatTime } from "@/lib/pace";
+import { EFFORT_DESCRIPTIONS, GOAL_KM, GOAL_LABEL, formatPace, formatPaceRange, formatTime, parseTime } from "@/lib/pace";
 import { effortFor, hrRange } from "@/lib/effort";
 import { SAFETY_NOTE } from "@/lib/plan";
 import { MOBILITY, STRENGTH, STRENGTH_DURATION_MIN, STRETCHES, STRIDES, WARMUP } from "@/lib/routines";
@@ -476,6 +478,155 @@ function DietView({ plan, inputs, diet, setDiet, printAll }: { plan: Plan; input
   );
 }
 
+const SPLIT_PHASE_LABEL: Record<string, string> = {
+  start: "Start easy",
+  settle: "Settle in",
+  middle: "Race pace",
+  finish: "Push on",
+  kick: "Finish fast",
+};
+
+const CONFIDENCE_STYLE: Record<string, string> = {
+  high: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  medium: "bg-amber-50 text-amber-800 ring-amber-200",
+  low: "bg-rose-50 text-rose-800 ring-rose-200",
+};
+
+function RacePlanCard({ plan, inputs, highlight = false }: { plan: Plan; inputs: RunnerInputs; highlight?: boolean }) {
+  const { goal, goalKm } = plan.summary;
+  const raceSec = parseTime(inputs.recentRace?.time);
+  const targets = recommendTargets({
+    goal,
+    recentRace: inputs.recentRace && raceSec ? { distanceKm: inputs.recentRace.distanceKm, timeSec: raceSec } : undefined,
+    userTargetSec: plan.summary.targetTimeSec,
+    underprepared: plan.summary.underprepared,
+  });
+  const planTarget = plan.paces.race * goalKm;
+  const fallback: TargetOption = { key: "realistic", label: "Plan pace", timeSec: planTarget, note: "From your level. Run by effort and heart rate." };
+  const options = targets?.options ?? [fallback];
+  const [pick, setPick] = useState<TargetOption["key"]>("realistic");
+  const chosen = options.find((o) => o.key === pick) ?? options.find((o) => o.key === "realistic") ?? options[0];
+  const rows = groupSplits(pacingPlan(goalKm, chosen.timeSec));
+  const segments = hrSegments(goal, plan.hr);
+
+  return (
+    <Card
+      title="Your race plan"
+      subtitle={`Coach's plan for your ${GOAL_LABEL[goal]}: target, pacing, heart rate and what to think about`}
+      className={highlight ? "ring-2 ring-emerald-200" : ""}
+    >
+      <div className="space-y-6">
+        <section>
+          <h3 className="font-semibold">1. Target time</h3>
+          {targets ? (
+            <>
+              <p className="mt-1 text-sm text-stone-700">{targets.summary}</p>
+              <p className={`mt-2 inline-block rounded-lg px-2.5 py-1 text-xs font-medium ring-1 ${CONFIDENCE_STYLE[targets.confidence.level]}`}>
+                Confidence: {targets.confidence.level}. {targets.confidence.reason}
+              </p>
+            </>
+          ) : (
+            <p className="mt-1 text-sm text-stone-700">
+              Without a recent race or target, these paces come from your level. Run the first half by effort and heart rate, then speed up if you feel good. Add a recent race result for a personal target.
+            </p>
+          )}
+          <div className="mt-3 grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Target time">
+            {options.map((o) => (
+              <button
+                key={o.key}
+                type="button"
+                role="radio"
+                aria-checked={chosen.key === o.key}
+                onClick={() => setPick(o.key)}
+                className={`rounded-xl border p-3 text-left ${chosen.key === o.key ? "border-emerald-600 bg-emerald-50" : "border-stone-200 hover:bg-stone-50 print:hidden"}`}
+              >
+                <span className="block text-xs text-stone-600">{o.label}</span>
+                <span className="block text-lg font-semibold tabular-nums">{formatTime(o.timeSec)}</span>
+                <span className="block text-xs text-stone-500">
+                  {formatPace(o.timeSec / goalKm)} min/km · {o.note}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <div className="grid gap-6 md:grid-cols-2">
+          <section className="avoid-break">
+            <h3 className="font-semibold">2. Km-by-km pacing for {formatTime(chosen.timeSec)}</h3>
+            <table className="mt-2 w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-stone-500">
+                  <th className="py-1 font-medium">Km</th>
+                  <th className="py-1 font-medium">Pace</th>
+                  <th className="py-1 text-right font-medium">Clock at end</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {rows.map((r) => (
+                  <tr key={r.label}>
+                    <td className="py-1.5">
+                      {r.label} <span className="text-xs text-stone-500">{SPLIT_PHASE_LABEL[r.phase]}</span>
+                    </td>
+                    <td className="py-1.5 font-medium tabular-nums">{formatPace(r.paceSec)}/km</td>
+                    <td className="py-1.5 text-right tabular-nums">{formatTime(r.cumulativeSec)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-2 text-xs text-stone-500">
+              Start a little slower than target and finish a little faster (a negative split). Going out too fast costs more time later than it saves early.
+            </p>
+            <p className="mt-2 text-xs text-stone-500">{WATCH_TIP}</p>
+          </section>
+
+          <section className="avoid-break">
+            <h3 className="font-semibold">3. Heart rate by section</h3>
+            <ul className="mt-2 space-y-2 text-sm">
+              {segments.map((sg) => (
+                <li key={sg.label} className="rounded-lg border border-stone-200 p-2.5">
+                  <span className="font-medium">{sg.label}:</span> <span className="tabular-nums">{sg.hr}</span>
+                  <span className="block text-xs text-stone-600">No watch? {sg.breathing}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-stone-600">{hrOvershootRule(goal, plan.hr)}</p>
+            <p className="mt-1 text-xs text-stone-500">
+              Based on max HR {plan.hr.maxHr} bpm{plan.hr.maxHrEstimated ? " (estimated from age; add your real max HR for better numbers)" : ""}.
+            </p>
+          </section>
+        </div>
+
+        <div className="grid gap-6 md:grid-cols-2">
+          <section className="avoid-break">
+            <h3 className="font-semibold">4. The final days</h3>
+            <ol className="mt-2 space-y-2 text-sm">
+              {countdown(goal).map((d) => (
+                <li key={d.day}>
+                  <span className="font-medium">{d.day}</span>
+                  <ul className="mt-0.5 list-disc space-y-0.5 pl-5">
+                    {d.points.map((pt) => (
+                      <li key={pt}>{pt}</li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <section className="avoid-break">
+            <h3 className="font-semibold">5. Mental cues</h3>
+            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm">
+              {mentalCues(goal).map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-stone-500">Race-morning warm-up, food and warning signs to stop are in the race-day guide.</p>
+          </section>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 function RaceDayGuideCard({ plan, inputs, highlight = false }: { plan: Plan; inputs: RunnerInputs; highlight?: boolean }) {
   const sections = raceDayGuide({
     goal: plan.summary.goal,
@@ -677,7 +828,10 @@ export default function PlanView({
       </div>
       {plan.summary.shortNotice && (
         <div className="print:hidden">
-          <RaceDayGuideCard plan={plan} inputs={inputs} highlight />
+          <RacePlanCard plan={plan} inputs={inputs} highlight />
+          <div className="mt-6">
+            <RaceDayGuideCard plan={plan} inputs={inputs} highlight />
+          </div>
         </div>
       )}
 
@@ -706,6 +860,7 @@ export default function PlanView({
               <PaceTable plan={plan} />
               <HrZonesCard plan={plan} />
               <RaceNumbersCard plan={plan} />
+              {!plan.summary.shortNotice && <RacePlanCard plan={plan} inputs={inputs} />}
               {!plan.summary.shortNotice && <RaceDayGuideCard plan={plan} inputs={inputs} />}
             </>
           )}
@@ -723,6 +878,9 @@ export default function PlanView({
         <PaceTable plan={plan} />
         <HrZonesCard plan={plan} />
         <RaceNumbersCard plan={plan} />
+        <div className="page-break">
+          <RacePlanCard plan={plan} inputs={inputs} />
+        </div>
         <div className="page-break">
           <RaceDayGuideCard plan={plan} inputs={inputs} />
         </div>
